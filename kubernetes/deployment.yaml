@@ -35,6 +35,7 @@ spec:
       containers:
         - name: app
           image: TASKOPS_IMAGE
+          imagePullPolicy: Never
           ports:
             - name: http
               containerPort: 8080
