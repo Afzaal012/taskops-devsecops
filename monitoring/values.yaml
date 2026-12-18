@@ -1,0 +1,21 @@
+prometheus:
+  prometheusSpec:
+    retention: 24h
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests:
+        memory: 512Mi
+grafana:
+  enabled: true
+alertmanager:
+  enabled: true
+# K3s embeds these components; avoid default failed-target alerts in a lab.
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false

@@ -1,0 +1,15 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: taskops
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    matchNames: [taskops]
+  selector:
+    matchLabels:
+      app: taskops
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
