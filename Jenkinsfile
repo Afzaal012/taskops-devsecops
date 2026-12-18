@@ -36,7 +36,12 @@ pipeline {
 
                 sh '''
                     mkdir -p reports
-                    rm -f reports/unit.xml reports/selenium.xml reports/trivy-image.json
+
+                    rm -f reports/unit.xml
+                    rm -f reports/selenium.xml
+                    rm -f reports/trivy-image.json
+                    rm -f coverage.xml
+
                     echo "Application image: $IMAGE"
                 '''
             }
@@ -46,6 +51,9 @@ pipeline {
             steps {
                 sh '''
                     python3 -m venv .venv
+
+                    .venv/bin/python -m pip install --upgrade pip
+
                     .venv/bin/pip install -r requirements-dev.txt
                 '''
             }
@@ -81,7 +89,9 @@ pipeline {
                             -e SONAR_TOKEN \
                             -e SONAR_USER_HOME=/tmp/.sonar \
                             -v "$WORKSPACE:/usr/src" \
-                            sonarsource/sonar-scanner-cli
+                            sonarsource/sonar-scanner-cli \
+                            -Dsonar.working.directory=/tmp/taskops-scannerwork \
+                            -Dsonar.qualitygate.wait=true
                     '''
                 }
             }
@@ -96,6 +106,7 @@ pipeline {
                         aquasec/trivy fs \
                         --scanners vuln,secret \
                         --skip-dirs /src/.venv \
+                        --skip-dirs /src/.git \
                         --skip-dirs /src/reports \
                         --severity HIGH,CRITICAL \
                         --ignore-unfixed \
@@ -108,10 +119,12 @@ pipeline {
         stage('Docker Build') {
             steps {
                 sh '''
-                    docker build --pull --no-cache \
+                    docker build \
+                        --pull \
+                        --no-cache \
                         -t "$IMAGE" .
 
-                    docker images "$IMAGE_REPO"
+                    docker images "$IMAGE"
                 '''
             }
         }
@@ -124,8 +137,9 @@ pipeline {
                         -v taskops-trivy-cache:/root/.cache/ \
                         aquasec/trivy image \
                         --scanners vuln \
-                        --format json "$IMAGE" \
-                        > reports/trivy-image.json
+                        --format json \
+                        --exit-code 0 \
+                        "$IMAGE" > reports/trivy-image.json
 
                     docker run --rm \
                         -v /var/run/docker.sock:/var/run/docker.sock \
@@ -143,6 +157,8 @@ pipeline {
         stage('Selenium Browser Testing') {
             steps {
                 sh '''
+                    . .venv/bin/activate
+
                     bash scripts/browser-test.sh "$IMAGE"
                 '''
             }
@@ -156,10 +172,8 @@ pipeline {
                     echo "Importing $IMAGE into Kubernetes"
 
                     docker save "$IMAGE" | \
-                        sudo -n /usr/local/bin/k3s \
-                        ctr -n k8s.io images import -
-
-                    echo "Image imported successfully"
+                        sudo -n /usr/local/bin/k3s ctr \
+                        -n k8s.io images import -
                 '''
             }
         }
@@ -168,12 +182,16 @@ pipeline {
             steps {
                 sh '''
                     kubectl apply -f kubernetes/namespace.yaml
+
                     kubectl apply -f kubernetes/pvc.yaml
+
                     kubectl apply -f kubernetes/service.yaml
 
+                    kubectl -n taskops get secret taskops-secret
+
                     sed "s|TASKOPS_IMAGE|$IMAGE|g" \
-                        kubernetes/deployment.yaml \
-                        | kubectl apply -f -
+                        kubernetes/deployment.yaml | \
+                        kubectl apply -f -
                 '''
             }
         }
@@ -182,11 +200,15 @@ pipeline {
             steps {
                 sh '''
                     kubectl -n taskops rollout status \
-                        deployment/taskops --timeout=180s
+                        deployment/taskops \
+                        --timeout=180s
 
                     kubectl -n taskops get deployments
-                    kubectl -n taskops get pods
+
+                    kubectl -n taskops get pods -o wide
+
                     kubectl -n taskops get services
+
                     kubectl -n taskops get pvc
                 '''
             }
@@ -194,7 +216,6 @@ pipeline {
     }
 
     post {
-
         always {
             junit(
                 testResults: 'reports/*.xml',
@@ -208,7 +229,8 @@ pipeline {
         }
 
         success {
-            echo 'DevSecOps pipeline completed successfully.'
+            echo 'TaskOps DevSecOps Pipeline completed successfully.'
+            echo 'Application deployed successfully to Kubernetes.'
         }
 
         failure {
